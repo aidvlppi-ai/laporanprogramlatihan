@@ -430,37 +430,33 @@
         </div>
     </main>
 
-    <!-- ==================== MODAL TETAPAN ADMIN & FIREBASE ==================== -->
+    <!-- ==================== MODAL TETAPAN ADMIN ==================== -->
     <div id="modalAdmin" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
         <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-slate-200">
             <div class="bg-slate-900 text-white px-5 py-4 flex items-center justify-between">
                 <div class="flex items-center gap-2">
                     <span class="text-amber-400">⚙️</span>
-                    <h3 class="text-sm font-bold">Panel Tetapan Admin (Segerak Merentas Peranti)</h3>
+                    <h3 class="text-sm font-bold">Panel Tetapan Admin</h3>
                 </div>
                 <button onclick="closeModal('modalAdmin')" class="text-slate-400 hover:text-white text-lg font-bold">&times;</button>
             </div>
             <div class="p-5 space-y-4 text-xs">
-                <div class="bg-amber-50 border border-amber-200 text-amber-900 p-3 rounded-xl leading-relaxed">
-                    <strong>Nota Segerak:</strong> Simpan pautan di bawah ke <strong>Firebase Realtime Database</strong> supaya semua komputer / peranti PTJ menerima URL Google Sheet secara automatik.
+                <div class="bg-emerald-50 border border-emerald-200 text-emerald-900 p-3 rounded-xl leading-relaxed">
+                    <strong>Auto-Segerak Merentas Peranti:</strong> Tetapan URL di bawah disimpan secara automatik ke awan. Sebaik sahaja disimpan, semua komputer dan peranti lain akan terus bersambung secara automatik.
                 </div>
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1">1. URL Firebase Realtime Database</label>
-                    <input type="url" id="inputFirebaseUrl" placeholder="https://projek-anda-default-rtdb.asia-southeast1.firebasedatabase.app" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
+                    <label class="block font-bold text-slate-700 mb-1">1. URL Web App Google Apps Script (Google Sheet Laporan)</label>
+                    <input type="url" id="inputGasUrl" oninput="scheduleAutoSaveAdmin()" placeholder="https://script.google.com/macros/s/.../exec" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
                 </div>
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1">2. URL Web App Google Apps Script (Google Sheet Laporan)</label>
-                    <input type="url" id="inputGasUrl" placeholder="https://script.google.com/macros/s/.../exec" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
+                    <label class="block font-bold text-slate-700 mb-1">2. URL Google Sheet Data (Tab: Ringkasan Program)</label>
+                    <input type="url" id="inputSourceSheetUrl" oninput="scheduleAutoSaveAdmin()" placeholder="https://docs.google.com/spreadsheets/d/.../edit" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
                 </div>
-                <div>
-                    <label class="block font-bold text-slate-700 mb-1">3. URL Google Sheet Data (Tab: Ringkasan Program)</label>
-                    <input type="url" id="inputSourceSheetUrl" placeholder="https://docs.google.com/spreadsheets/d/.../edit" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-slate-800 focus:ring-2 focus:ring-emerald-500 outline-none">
-                </div>
-                <div id="adminFirebaseStatus" class="text-[11px] font-semibold text-slate-500"></div>
+                <div id="adminCloudStatus" class="text-[11px] font-semibold text-slate-500"></div>
             </div>
             <div class="bg-slate-50 px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2">
                 <button onclick="closeModal('modalAdmin')" class="px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100">Tutup</button>
-                <button onclick="saveAdminSettings()" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">Simpan &amp; Segerak ke Firebase</button>
+                <button onclick="saveAdminSettings(false)" class="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow">Simpan &amp; Segerak</button>
             </div>
         </div>
     </div>
@@ -822,17 +818,91 @@
     <!-- TOAST NOTIFIKASI -->
     <div id="toast" class="fixed bottom-5 right-5 z-50 hidden max-w-sm bg-slate-900 text-white px-4 py-3 rounded-xl shadow-xl text-xs font-semibold border border-slate-700"></div>
 
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ================= INISIALISASI FIREBASE TERBINA DALAM =================
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'usim-latihan-ptj-default';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+
+        async function initBuiltInCloudSync() {
+            try {
+                if (typeof __firebase_config === 'undefined' || !__firebase_config) return;
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const fbApp = initializeApp(firebaseConfig);
+                auth = getAuth(fbApp);
+                db = getFirestore(fbApp);
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    const cred = await signInWithCustomToken(auth, __initial_auth_token);
+                    currentUser = cred.user;
+                } else {
+                    const cred = await signInAnonymously(auth);
+                    currentUser = cred.user;
+                }
+
+                if (!currentUser) return;
+
+                const settingsDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'app_settings', 'global');
+                onSnapshot(settingsDocRef, (snap) => {
+                    if (snap.exists()) {
+                        const data = snap.data() || {};
+                        const prevGas = window.getGasUrl();
+                        if (typeof data.gasUrl === 'string') {
+                            window._cloudGasUrl = data.gasUrl.trim();
+                        }
+                        if (typeof data.sourceSheetUrl === 'string') {
+                            window._cloudSourceSheetUrl = data.sourceSheetUrl.trim();
+                        }
+
+                        const inpGas = document.getElementById('inputGasUrl');
+                        const inpSrc = document.getElementById('inputSourceSheetUrl');
+                        if (inpGas && document.activeElement !== inpGas) inpGas.value = window._cloudGasUrl || '';
+                        if (inpSrc && document.activeElement !== inpSrc) inpSrc.value = window._cloudSourceSheetUrl || '';
+
+                        if (window.getGasUrl()) {
+                            window.updateCloudBadge('idle', 'Google Sheet: Bersambung');
+                            if (!prevGas && window.appData && window.appData.meta && window.appData.meta.ptjName) {
+                                window.onPtjSelected();
+                            }
+                        } else {
+                            window.updateCloudBadge('disconnected', 'Google Sheet: Belum Disambung');
+                        }
+                    }
+                }, (err) => {
+                    console.warn('Cloud listener warning:', err);
+                });
+            } catch (err) {
+                console.warn('Cloud sync init skipped:', err);
+            }
+        }
+
+        window.pushAdminSettingsToCloud = async function(gasUrl, sourceUrl) {
+            if (!db || !currentUser) return false;
+            const settingsDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'app_settings', 'global');
+            await setDoc(settingsDocRef, {
+                gasUrl: gasUrl,
+                sourceSheetUrl: sourceUrl,
+                updatedAt: new Date().toISOString()
+            }, { merge: true });
+            return true;
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initBuiltInCloudSync();
+        });
+    </script>
+
     <script>
-        // ================= KONFIGURASI FIREBASE & GOOGLE SHEET =================
-        // Tampal URL Firebase Realtime Database anda di sini supaya kekal merentas semua peranti
-        const DEFAULT_FIREBASE_URL = '';
-        const DEFAULT_GAS_URL = '';
-        const DEFAULT_SOURCE_SHEET_URL = '';
+        // ================= KONFIGURASI GOOGLE SHEET & STATE =================
+        window._cloudGasUrl = '';
+        window._cloudSourceSheetUrl = '';
 
         const STORAGE_KEY_DATA = 'usim_latihan_ptj_data_v2';
-        const STORAGE_KEY_FIREBASE = 'usim_latihan_firebase_url';
-        const STORAGE_KEY_GAS = 'usim_latihan_gas_url';
-        const STORAGE_KEY_SOURCE = 'usim_latihan_source_url';
 
         const SENARAI_PTJ_RASMI = [
             'FEM', 'FKAB', 'FKP', 'FPBU', 'FPQS', 'FPG', 'FPSK', 'FST', 'FSU',
@@ -844,26 +914,24 @@
             'UMMI', 'PRUPEL', 'P.Sukan', 'P.Tamhidi', 'PWZ', 'USIM Alamiyyah'
         ];
 
-        let appData = {
+        window.appData = {
             meta: { ptjName: '', fakultiName: '', tempoh2026: 'Januari - Disember 2026', tempoh2027: 'Januari - Disember 2027' },
             laporan2026: { A: [], B: [], C: [] },
             perancangan2027: { A: [], B: [], C: [], D: [] }
         };
+        let appData = window.appData;
 
         let currentMainTab = '2026';
         let currentSub2026 = 'A';
         let currentSub2027 = 'A';
         let allPtjDashboardRecords = [];
 
-        function getFirebaseUrl() {
-            return (localStorage.getItem(STORAGE_KEY_FIREBASE) || DEFAULT_FIREBASE_URL || '').trim().replace(/\/+$/, '');
-        }
-        function getGasUrl() {
-            return (localStorage.getItem(STORAGE_KEY_GAS) || DEFAULT_GAS_URL || '').trim();
-        }
-        function getSourceSheetUrl() {
-            return (localStorage.getItem(STORAGE_KEY_SOURCE) || DEFAULT_SOURCE_SHEET_URL || '').trim();
-        }
+        window.getGasUrl = function() {
+            return (window._cloudGasUrl || '').trim();
+        };
+        window.getSourceSheetUrl = function() {
+            return (window._cloudSourceSheetUrl || '').trim();
+        };
 
         function showToast(msg, isError = false) {
             const t = document.getElementById('toast');
@@ -935,60 +1003,59 @@
             badge.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColors[state] || dotColors.disconnected}"></span>${text}`;
         }
 
-        // ================= FIREBASE SETTINGS SYNC =================
-        async function loadSettingsFromFirebase() {
-            const fbUrl = getFirebaseUrl();
-            if (!fbUrl) return;
-            try {
-                const res = await fetch(`${fbUrl}/usim_latihan_settings.json`);
-                if (!res.ok) return;
-                const data = await res.json();
-                if (data) {
-                    if (data.gasUrl) localStorage.setItem(STORAGE_KEY_GAS, data.gasUrl);
-                    if (data.sourceSheetUrl) localStorage.setItem(STORAGE_KEY_SOURCE, data.sourceSheetUrl);
-                }
-            } catch (err) {
-                console.warn('Firebase settings fetch skipped:', err);
+        window.updateCloudBadge = updateCloudBadge;
+
+        // ================= TETAPAN ADMIN (AUTO-SEGERAK AWAN) =================
+        let _adminAutoSaveTimer = null;
+
+        function scheduleAutoSaveAdmin() {
+            const statusEl = document.getElementById('adminCloudStatus');
+            if (statusEl) {
+                statusEl.textContent = '⏳ Menyimpan tetapan secara automatik...';
+                statusEl.className = 'text-[11px] font-semibold text-sky-600';
             }
+            clearTimeout(_adminAutoSaveTimer);
+            _adminAutoSaveTimer = setTimeout(() => {
+                saveAdminSettings(true);
+            }, 600);
         }
 
         function openAdminModal() {
-            document.getElementById('inputFirebaseUrl').value = getFirebaseUrl();
             document.getElementById('inputGasUrl').value = getGasUrl();
             document.getElementById('inputSourceSheetUrl').value = getSourceSheetUrl();
-            document.getElementById('adminFirebaseStatus').textContent = getFirebaseUrl()
-                ? '✓ Disambung ke Firebase Realtime Database'
-                : 'Belum disambung ke Firebase (Tetapan disimpan di pelayar ini sahaja)';
+            const statusEl = document.getElementById('adminCloudStatus');
+            statusEl.textContent = getGasUrl()
+                ? '✓ Sambungan aktif & disegerakkan ke semua peranti'
+                : 'Masukkan URL Google Sheet di atas (akan terus disimpan untuk semua peranti)';
+            statusEl.className = getGasUrl()
+                ? 'text-[11px] font-semibold text-emerald-700'
+                : 'text-[11px] font-semibold text-slate-500';
             openModal('modalAdmin');
         }
 
-        async function saveAdminSettings() {
-            const fbUrl = document.getElementById('inputFirebaseUrl').value.trim().replace(/\/+$/, '');
+        async function saveAdminSettings(isAuto = false) {
             const gasUrl = document.getElementById('inputGasUrl').value.trim();
             const sourceUrl = document.getElementById('inputSourceSheetUrl').value.trim();
+            const statusEl = document.getElementById('adminCloudStatus');
 
-            localStorage.setItem(STORAGE_KEY_FIREBASE, fbUrl);
-            localStorage.setItem(STORAGE_KEY_GAS, gasUrl);
-            localStorage.setItem(STORAGE_KEY_SOURCE, sourceUrl);
+            window._cloudGasUrl = gasUrl;
+            window._cloudSourceSheetUrl = sourceUrl;
 
-            if (fbUrl) {
-                try {
-                    const res = await fetch(`${fbUrl}/usim_latihan_settings.json`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            gasUrl: gasUrl,
-                            sourceSheetUrl: sourceUrl,
-                            updatedAt: new Date().toISOString()
-                        })
-                    });
-                    if (!res.ok) throw new Error('Gagal menulis ke Firebase');
-                    showToast('Tetapan berjaya disimpan & disegerak ke Firebase!');
-                } catch (err) {
-                    showToast('Disimpan di peranti ini, tetapi ralat Firebase: ' + err.message, true);
+            try {
+                if (typeof window.pushAdminSettingsToCloud === 'function') {
+                    const ok = await window.pushAdminSettingsToCloud(gasUrl, sourceUrl);
+                    if (ok && statusEl) {
+                        statusEl.textContent = '✓ Berjaya disimpan & dikongsi ke semua peranti (' + new Date().toLocaleTimeString('ms-MY') + ')';
+                        statusEl.className = 'text-[11px] font-semibold text-emerald-700';
+                    }
                 }
-            } else {
-                showToast('Tetapan berjaya disimpan di pelayar ini.');
+                if (!isAuto) showToast('Tetapan berjaya disimpan untuk semua peranti!');
+            } catch (err) {
+                if (statusEl) {
+                    statusEl.textContent = '⚠️ Ralat segerak: ' + err.message;
+                    statusEl.className = 'text-[11px] font-semibold text-rose-600';
+                }
+                if (!isAuto) showToast('Ralat menyimpan tetapan: ' + err.message, true);
             }
 
             if (gasUrl) {
@@ -996,7 +1063,7 @@
             } else {
                 updateCloudBadge('disconnected', 'Google Sheet: Belum Disambung');
             }
-            closeModal('modalAdmin');
+            if (!isAuto) closeModal('modalAdmin');
         }
 
         // ================= PENYIMPANAN & PEMUATAN DATA =================
@@ -1041,7 +1108,7 @@
         }
 
         // ================= INTEGRASI GOOGLE SHEET =================
-        async function onPtjSelected() {
+        window.onPtjSelected = async function() {
             const ptj = document.getElementById('metaPtj').value;
             appData.meta.ptjName = ptj;
             localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(appData));
@@ -1898,12 +1965,14 @@
         }
 
         // ================= PEMULAAN APLIKASI =================
-        document.addEventListener('DOMContentLoaded', async () => {
+        document.addEventListener('DOMContentLoaded', () => {
             loadData();
             renderAll();
-            await loadSettingsFromFirebase();
             if (getGasUrl()) {
                 updateCloudBadge('idle', 'Google Sheet: Bersambung');
+            }
+            if (appData.meta.ptjName && getGasUrl()) {
+                onPtjSelected();
             }
         });
     </script>
