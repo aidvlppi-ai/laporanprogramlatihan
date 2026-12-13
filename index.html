@@ -899,10 +899,15 @@
 
     <script>
         // ================= KONFIGURASI GOOGLE SHEET & STATE =================
-        window._cloudGasUrl = '';
-        window._cloudSourceSheetUrl = '';
+        // Masukkan URL Web App Google Apps Script anda di bawah supaya GitHub / Cloudflare terus bersambung di semua peranti:
+        const DEFAULT_GAS_URL = '';
 
+        const STORAGE_KEY_GAS = 'usim_latihan_gas_url_v2';
+        const STORAGE_KEY_SRC = 'usim_latihan_src_url_v2';
         const STORAGE_KEY_DATA = 'usim_latihan_ptj_data_v2';
+
+        window._cloudGasUrl = localStorage.getItem(STORAGE_KEY_GAS) || DEFAULT_GAS_URL;
+        window._cloudSourceSheetUrl = localStorage.getItem(STORAGE_KEY_SRC) || '';
 
         const SENARAI_PTJ_RASMI = [
             'FEM', 'FKAB', 'FKP', 'FPBU', 'FPQS', 'FPG', 'FPSK', 'FST', 'FSU',
@@ -1040,14 +1045,22 @@
 
             window._cloudGasUrl = gasUrl;
             window._cloudSourceSheetUrl = sourceUrl;
+            localStorage.setItem(STORAGE_KEY_GAS, gasUrl);
+            localStorage.setItem(STORAGE_KEY_SRC, sourceUrl);
 
             try {
                 if (typeof window.pushAdminSettingsToCloud === 'function') {
-                    const ok = await window.pushAdminSettingsToCloud(gasUrl, sourceUrl);
-                    if (ok && statusEl) {
-                        statusEl.textContent = '✓ Berjaya disimpan & dikongsi ke semua peranti (' + new Date().toLocaleTimeString('ms-MY') + ')';
-                        statusEl.className = 'text-[11px] font-semibold text-emerald-700';
-                    }
+                    await window.pushAdminSettingsToCloud(gasUrl, sourceUrl);
+                }
+                if (gasUrl) {
+                    await fetch(gasUrl, {
+                        method: 'POST',
+                        body: JSON.stringify({ action: 'saveSettings', gasUrl, sourceSheetUrl: sourceUrl })
+                    });
+                }
+                if (statusEl) {
+                    statusEl.textContent = '✓ Berjaya disimpan & dikongsi ke semua peranti (' + new Date().toLocaleTimeString('ms-MY') + ')';
+                    statusEl.className = 'text-[11px] font-semibold text-emerald-700';
                 }
                 if (!isAuto) showToast('Tetapan berjaya disimpan untuk semua peranti!');
             } catch (err) {
@@ -1066,31 +1079,25 @@
             if (!isAuto) closeModal('modalAdmin');
         }
 
-        // ================= PENYIMPANAN & PEMUATAN DATA =================
-        function loadData() {
+        async function loadCloudSettingsFromGas() {
+            const gasUrl = getGasUrl();
+            if (!gasUrl) return;
             try {
-                const saved = localStorage.getItem(STORAGE_KEY_DATA);
-                if (saved) {
-                    const parsed = JSON.parse(saved);
-                    appData = {
-                        meta: Object.assign({ ptjName: '', fakultiName: '', tempoh2026: 'Januari - Disember 2026', tempoh2027: 'Januari - Disember 2027' }, parsed.meta || {}),
-                        laporan2026: Object.assign({ A: [], B: [], C: [] }, parsed.laporan2026 || {}),
-                        perancangan2027: Object.assign({ A: [], B: [], C: [], D: [] }, parsed.perancangan2027 || {})
-                    };
+                const res = await fetch(`${gasUrl}?action=getSettings`);
+                const json = await res.json();
+                if (json.status === 'success' && json.settings) {
+                    if (json.settings.gasUrl) {
+                        window._cloudGasUrl = json.settings.gasUrl;
+                        localStorage.setItem(STORAGE_KEY_GAS, json.settings.gasUrl);
+                    }
+                    if (json.settings.sourceSheetUrl) {
+                        window._cloudSourceSheetUrl = json.settings.sourceSheetUrl;
+                        localStorage.setItem(STORAGE_KEY_SRC, json.settings.sourceSheetUrl);
+                    }
+                    updateCloudBadge('idle', 'Google Sheet: Bersambung');
                 }
             } catch (e) {
-                console.error(e);
-            }
-            document.getElementById('metaPtj').value = appData.meta.ptjName || '';
-            document.getElementById('metaFakulti').value = appData.meta.fakultiName || '';
-            document.getElementById('metaTempoh2026').value = appData.meta.tempoh2026 || 'Januari - Disember 2026';
-        }
-
-        function saveData(autoSync = false) {
-            localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(appData));
-            renderAll();
-            if (autoSync) {
-                triggerAutoSync();
+                console.warn('Gagal muat tetapan daripada Google Sheet:', e);
             }
         }
 
@@ -1099,6 +1106,34 @@
             appData.meta.fakultiName = document.getElementById('metaFakulti').value;
             appData.meta.tempoh2026 = document.getElementById('metaTempoh2026').value;
             localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(appData));
+        }
+
+        function loadData() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY_DATA);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    appData.meta = Object.assign({ ptjName: '', fakultiName: '', tempoh2026: 'Januari - Disember 2026', tempoh2027: 'Januari - Disember 2027' }, parsed.meta || {});
+                    appData.laporan2026 = Object.assign({ A: [], B: [], C: [] }, parsed.laporan2026 || {});
+                    appData.perancangan2027 = Object.assign({ A: [], B: [], C: [], D: [] }, parsed.perancangan2027 || {});
+                }
+            } catch (e) {
+                console.warn('Gagal muat data tempatan:', e);
+            }
+            const ptjEl = document.getElementById('metaPtj');
+            const fakEl = document.getElementById('metaFakulti');
+            const t26El = document.getElementById('metaTempoh2026');
+            if (ptjEl) ptjEl.value = appData.meta.ptjName || '';
+            if (fakEl) fakEl.value = appData.meta.fakultiName || '';
+            if (t26El) t26El.value = appData.meta.tempoh2026 || 'Januari - Disember 2026';
+        }
+
+        function saveData(shouldAutoSync = false) {
+            localStorage.setItem(STORAGE_KEY_DATA, JSON.stringify(appData));
+            renderAll();
+            if (shouldAutoSync) {
+                triggerAutoSync();
+            }
         }
 
         function triggerAutoSync() {
@@ -1965,11 +2000,12 @@
         }
 
         // ================= PEMULAAN APLIKASI =================
-        document.addEventListener('DOMContentLoaded', () => {
+        document.addEventListener('DOMContentLoaded', async () => {
             loadData();
             renderAll();
             if (getGasUrl()) {
                 updateCloudBadge('idle', 'Google Sheet: Bersambung');
+                await loadCloudSettingsFromGas();
             }
             if (appData.meta.ptjName && getGasUrl()) {
                 onPtjSelected();
